@@ -29,6 +29,18 @@ if sys.platform == 'win32' and _USE_COLOR:
     except Exception:
         pass
 
+# Windows konsolu, sistem yereli UTF-8 olmadığında (ör. eski/bölgesel
+# cp1252 kod sayfası) ya da çıktı bir dosyaya/pipe'a yönlendirildiğinde
+# Türkçe karakterler (İ, ş, ğ, ç) veya ✓/✅/🚨 gibi işaretler için
+# 'UnicodeEncodeError' fırlatıp modülü çökertebilir. Mümkünse stdout/stderr'i
+# UTF-8'e zorlayıp, çözülemeyen karakterleri sessizce değiştir.
+if sys.platform == 'win32':
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
 
 # ------------------------------------------------------------- Platform ID --
 def get_os():

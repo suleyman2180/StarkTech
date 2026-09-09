@@ -64,9 +64,18 @@ def get_mac_vendor(mac):
         return "Bilinmeyen Üretici"
 
 def ping_host(ip):
-    param = '-n' if sys.platform == 'win32' else '-c'
-    wait_flag = '-w' if sys.platform == 'win32' else '-W'
-    wait_time = '500' if sys.platform == 'win32' else '1'
+    # NOT: '-W' bayrağının birimi platforma göre değişir.
+    #   Windows : -w <ms>   (milisaniye)
+    #   macOS   : -W <ms>   (BSD ping, milisaniye)
+    #   Linux   : -W <sn>   (iproute2/inetutils ping, SANİYE)
+    # Linux'ta '1' değerini macOS'ta kullanmak (1 milisaniye) neredeyse
+    # tüm cihazları "kapalı" gösterir; bu yüzden platforma göre ayrıştırıldı.
+    if sys.platform == 'win32':
+        param, wait_flag, wait_time = '-n', '-w', '500'
+    elif sys.platform == 'darwin':
+        param, wait_flag, wait_time = '-c', '-W', '1000'
+    else:
+        param, wait_flag, wait_time = '-c', '-W', '1'
     cmd = ['ping', param, '1', wait_flag, wait_time, ip]
     
     try:
@@ -85,11 +94,27 @@ def get_arp_table():
         res = subprocess.run(cmd, capture_output=True, text=True, errors='ignore')
         output = res.stdout
 
+        # NOT: 'arp -a' çıktı biçimi platforma göre değişir:
+        #   Windows        : "192.168.1.1      aa-bb-cc-dd-ee-ff     dynamic"
+        #   macOS (BSD)    : "? (192.168.1.1) at 3c:22:fb:1a:2b:3c on en0 ..."
+        #   Linux net-tools: "? (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether] on eth0"
+        # macOS/Linux IP'yi parantez içine alır ve "at" kelimesi kullanır;
+        # ayrıca MAC oktetleri sıfırla doldurulmayabilir (ör. "0" yerine "00").
+        # Eski regex yalnızca Windows biçimiyle eşleşiyordu — macOS/Linux'ta
+        # arp tablosu hep boş dönüyordu. Aşağıdaki desen üçünü de kapsar.
         for line in output.splitlines():
-            match = re.search(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\s+([0-9a-fa-f]{2}[:-][0-9a-fa-f]{2}[:-][0-9a-fa-f]{2}[:-][0-9a-fa-f]{2}[:-][0-9a-fa-f]{2}[:-][0-9a-fa-f]{2})', line, re.IGNORECASE)
+            match = re.search(
+                r'\(?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\)?\s+(?:at\s+)?'
+                r'([0-9a-f]{1,2}[:-][0-9a-f]{1,2}[:-][0-9a-f]{1,2}'
+                r'[:-][0-9a-f]{1,2}[:-][0-9a-f]{1,2}[:-][0-9a-f]{1,2})',
+                line, re.IGNORECASE)
             if match:
                 ip, mac = match.group(1), match.group(2)
-                mac_formatted = mac.replace('-', ':').upper()
+                # macOS/BSD arp çıktısında oktetler sıfırla doldurulmayabilir
+                # (ör. "ac:de:48:0:11:22"); her okteti 2 haneye tamamla ki
+                # üretici (vendor) tespiti ve görüntüleme tutarlı olsun.
+                octets = re.split(r'[:-]', mac)
+                mac_formatted = ':'.join(o.zfill(2) for o in octets).upper()
                 if not ip.startswith('224.') and not ip.startswith('239.') and ip != '255.255.255.255':
                     devices[ip] = mac_formatted
     except Exception:
